@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Madar" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#0F2A24</item>
+        <item name="android:navigationBarColor">#0F2A24</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">#0E9F7E</item>
+    </style>
+    <color name="bg">#0F2A24</color>
+</resources>

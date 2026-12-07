@@ -9,6 +9,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const pad = (n, l = 2) => String(n).padStart(l, '0');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const enc = new TextEncoder(), dec = new TextDecoder();
+const APP = window.AndroidBridge || null; // داخل تطبيق Android
+const blobToB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
 
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -136,9 +138,18 @@ async function persist() {
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, KEY, enc.encode(JSON.stringify(S)));
   try {
     localStorage.setItem(VAULT, JSON.stringify({ v: 1, app: 'madar', salt: b64e(SALT), iv: b64e(iv), data: bigB64e(ct) }));
+    pushReminders();
   } catch (e) {
     toast('⚠️ مساحة التخزين ممتلئة — قلّل حجم الشعارات أو احذف عملاء قدامى');
   }
+}
+/* يرسل للتطبيق مواعيد الفوترة فقط (بدون أسماء) ليذكّر يومياً حتى وهو مغلق */
+function pushReminders() {
+  if (!APP || !S) return;
+  try {
+    const items = S.clients.filter(c => c.status === 'active').map(c => ({ bd: +c.billingDay || 1, g: +c.graceDays || 0, start: c.startDate || '', paid: Object.keys(c.payments || {}) }));
+    APP.setReminders(JSON.stringify(items));
+  } catch { }
 }
 let saveT = null;
 function save() { clearTimeout(saveT); saveT = setTimeout(persist, 200); }
@@ -203,7 +214,11 @@ function payState(c) {
 /* ================= UI utils ================= */
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
-function downloadBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+async function downloadBlob(blob, name) {
+  if (APP) { APP.saveFile(await blobToB64(blob), name, blob.type || 'application/octet-stream'); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function loadLib(local, cdn) { try { await loadScript(local); } catch { await loadScript(cdn); } }
 function loadScript(src) { return new Promise((res, rej) => { if ($(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load')); document.head.appendChild(s); }); }
 function readImage(file, max = 240) {
   return new Promise((res, rej) => {
@@ -468,12 +483,14 @@ function renderDashboard() {
 
 /* ================= notifications ================= */
 async function enableNotifications() {
+  if (APP) { if (APP.requestNotifications()) toast('الإشعارات مفعّلة — ستصلك تذكيرات يومية بالدفعات'); pushReminders(); return; }
   if (!('Notification' in window)) return toast('المتصفح لا يدعم الإشعارات');
   const p = await Notification.requestPermission();
   if (p === 'granted') { localStorage.removeItem('madar_notified'); toast('تم تفعيل الإشعارات'); notifyDue(); }
   else toast('لم يتم السماح بالإشعارات');
 }
 async function notifyDue() {
+  if (APP) return;
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const k = 'madar_notified', d = iso(today0());
@@ -793,7 +810,7 @@ function renderInvoice(clientId, ym) {
   draw();
   $('#invMonth').onchange = e => { if (e.target.value) location.hash = `#/invoice/${c.id}/${e.target.value}`; };
   $('#invCur').onchange = e => { inv.currency = e.target.value; save(); draw(); };
-  $('#bPrint').onclick = () => window.print();
+  $('#bPrint').onclick = () => APP ? APP.print(inv.number) : window.print();
   $('#bPdf').onclick = () => exportInvoice(inv, 'pdf');
   $('#bImg').onclick = () => exportInvoice(inv, 'png');
   $('#bShare').onclick = () => exportInvoice(inv, 'share');
@@ -803,7 +820,7 @@ function renderInvoice(clientId, ym) {
   };
 }
 async function invoiceCanvas() {
-  await loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
+  await loadLib('vendor/html2canvas.min.js', 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
   const el = $('#invoiceDoc');
   return html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, windowWidth: 900 });
 }
@@ -813,6 +830,7 @@ async function exportInvoice(inv, mode) {
     const cv = await invoiceCanvas();
     const name = inv.number;
     if (mode === 'png') { cv.toBlob(b => downloadBlob(b, name + '.png'), 'image/png'); return; }
+    if (mode === 'share' && APP) { APP.shareFile(cv.toDataURL('image/png').split(',')[1], name + '.png', 'image/png'); return; }
     if (mode === 'share') {
       const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
       const file = new File([blob], name + '.png', { type: 'image/png' });
@@ -820,14 +838,14 @@ async function exportInvoice(inv, mode) {
       else { downloadBlob(blob, name + '.png'); toast('المشاركة غير مدعومة — تم تنزيل الصورة'); }
       return;
     }
-    await loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+    await loadLib('vendor/jspdf.umd.min.js', 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
     const pw = 210, ph = 297;
     let w = pw, h = cv.height * pw / cv.width;
     if (h > ph) { h = ph; w = cv.width * ph / cv.height; }
     pdf.addImage(cv.toDataURL('image/jpeg', 0.95), 'JPEG', (pw - w) / 2, 0, w, h);
-    pdf.save(name + '.pdf');
+    await downloadBlob(pdf.output('blob'), name + '.pdf');
   } catch (e) {
     if (e && e.name === 'AbortError') return;
     toast('تعذّر التصدير — تحقق من الاتصال بالإنترنت أو استخدم الطباعة');
@@ -920,7 +938,7 @@ function renderSettings() {
 }
 
 /* ================= boot ================= */
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+if (!APP && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 if (!window.crypto?.subtle) {
   document.getElementById('lock').innerHTML = '<div class="lock-card"><h1>يتطلب اتصالاً آمناً</h1><p>افتح التطبيق عبر رابط https (مثل GitHub Pages).</p></div>';
 } else showLock();
