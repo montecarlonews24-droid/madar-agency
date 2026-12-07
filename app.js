@@ -422,7 +422,7 @@ function renderDashboard() {
     <div class="dates">
       <div class="date-box"><small>${weekday(t)} · ميلادي</small><b id="dG">${fmtDate(t)}</b></div>
       <div class="date-box"><small>هجري</small><b id="dH">${hijri(t)}</b></div>
-      <div class="date-box" style="min-width:120px"><small>الساعة</small><b class="clock num" id="dC">${t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b></div>
+      <div class="date-box clk" style="min-width:120px"><small>الساعة</small><b class="clock num" id="dC">${t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b></div>
     </div>
   </section>
 
